@@ -8,14 +8,19 @@ on:
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: build
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: read
-      id-token: write
-      attestations: write
+      id-token: write # actions/attest signs the provenance with OIDC
+      attestations: write # actions/attest stores the attestation
     env:
       MISE_DISABLE_TOOLS: hk
     steps:
