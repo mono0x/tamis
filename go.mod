@@ -3,8 +3,8 @@ module github.com/mono0x/tamis
 go 1.27.3
 
 require (
-	github.com/abema/go-mp4 v1.7.3
-	github.com/bep/imagemeta v1.1.0
+	github.com/abema/go-mp4 v1.7.4
+	github.com/bep/imagemeta v1.1.2
 	github.com/evanoberholster/imagemeta v1.1.0
 	github.com/expr-lang/expr v1.17.8
 	github.com/mono0x/trash v0.1.0
