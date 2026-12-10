@@ -141,6 +141,10 @@ func compile(cfg *Config) (*Compiled, error) {
 }
 func (c *Compiled) Evaluate(records []meta.Record, now time.Time) (planpkg.Plan, error) {
 	result := planpkg.Plan{CreatedAt: now, ConfigHash: c.Config.Hash}
+	// One VM and one heap Env serve every run: passing an Env by value would
+	// box a copy of it on each call.
+	var machine vm.VM
+	env := new(Env)
 	for index := range records {
 		record := &records[index]
 		matched := false
@@ -155,7 +159,7 @@ func (c *Compiled) Evaluate(records []meta.Record, now time.Time) (planpkg.Plan,
 			if !ok {
 				continue
 			}
-			env := base
+			*env = base
 			env.RelPath = rel
 			if r.capture != nil {
 				match := r.capture.FindStringSubmatch(name)
@@ -169,7 +173,7 @@ func (c *Compiled) Evaluate(records []meta.Record, now time.Time) (planpkg.Plan,
 					}
 				}
 			}
-			value, err := expr.Run(r.when, env)
+			value, err := machine.Run(r.when, env)
 			if err != nil {
 				return result, fmt.Errorf("rule %q: %w", r.rule.Name, err)
 			}
@@ -179,7 +183,7 @@ func (c *Compiled) Evaluate(records []meta.Record, now time.Time) (planpkg.Plan,
 			matched = true
 			item := planpkg.Item{Source: record.Path, SourceInfo: record.SourceInfo, Rule: r.rule.Name}
 			for _, action := range r.actions {
-				op, err := renderAction(action, env, record, c.Config.Settings.WindowsNames)
+				op, err := renderAction(action, *env, record, c.Config.Settings.WindowsNames)
 				if err != nil {
 					return result, fmt.Errorf("rule %q: %w", r.rule.Name, err)
 				}
