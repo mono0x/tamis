@@ -70,7 +70,7 @@ func TestCopyFailureCleansTemporaryFiles(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := copyFile(source, dest); err == nil {
+			if err := copyFileWith(source, dest, cloneFile, durability{}.syncDir); err == nil {
 				t.Fatal("expected copy failure")
 			}
 			entries, err := os.ReadDir(dir)
@@ -110,7 +110,7 @@ func TestCopyPreservesContentsModeAndTime(t *testing.T) {
 	if err := os.Chtimes(source, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyFile(source, dest); err != nil {
+	if err := copyFileWith(source, dest, cloneFile, durability{}.syncDir); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{source, dest} {

@@ -258,7 +258,7 @@ Existing destinations are never overwritten, including with CLI `--force`. A new
 
 All `shell` actions for an input must precede its first copy, including across matching rules. Any number of copies may precede at most one final move or trash. Move and trash stop later rule evaluation even if `stop: false` is explicit. Copy-only and shell-only rules continue unless `stop: true` is set.
 
-If any copy for an input is skipped, remaining copies continue but its final move or trash is skipped so the original remains. This also applies across rules. Errors stop execution; completed copies and shell edits are not rolled back.
+If any copy for an input is skipped, remaining copies continue but its final move or trash is skipped so the original remains. This also applies across rules. `apply` runs the shell actions and copies of every input before any move or trash. Errors stop execution; completed copies and shell edits are not rolled back.
 
 `copy` attempts cloning on macOS and falls back to byte copying when unsupported or across volumes. Linux uses byte copying. Copies preserve mode, mtime, and macOS extended attributes. Capacity validation budgets the full file size even when cloning may save space.
 

@@ -51,101 +51,169 @@ func (v Validation) run(ctx context.Context, opts Options, trash func(string) er
 	if err != nil {
 		return Result{}, err
 	}
-	result := Result{}
-	copySkipped := map[string]bool{}
-	updated := map[string]os.FileInfo{}
-	for _, item := range validated.Plan.Items {
+	r := &runner{ctx: ctx, trash: trash, durability: durability{}, copySkipped: map[string]bool{}, updated: map[string]os.FileInfo{}}
+	// Every copy runs and is flushed before any source is moved or trashed:
+	// one flush per device rather than one per file, and a failure part way
+	// stops before the first source leaves its place.
+	err = r.phase(validated.Plan.Items, false)
+	if err == nil {
+		err = r.durability.flush()
+	}
+	if err == nil {
+		err = r.phase(validated.Plan.Items, true)
+	}
+	// A cross-volume move has already copied its source; remove the source
+	// even after a later failure, so the move is not left half done.
+	err = errors.Join(err, r.removeMovedSources())
+	if err == nil {
+		err = r.durability.flush()
+	}
+	return r.result, err
+}
+
+type runner struct {
+	ctx         context.Context
+	trash       func(string) error
+	durability  durability
+	result      Result
+	copySkipped map[string]bool
+	updated     map[string]os.FileInfo
+	// moved lists the sources of cross-volume moves whose copies await a flush.
+	moved []movedSource
+}
+
+type movedSource struct {
+	path string
+	info os.FileInfo
+}
+
+// phase runs either the shell and copy operations or the move and trash
+// operations of every item, in plan order.
+func (r *runner) phase(items []plan.Item, terminal bool) error {
+	for _, item := range items {
 		for _, op := range item.Ops {
-			if err := ctx.Err(); err != nil {
-				return result, err
+			if (op.Kind == plan.Move || op.Kind == plan.Trash) != terminal {
+				continue
+			}
+			if err := r.ctx.Err(); err != nil {
+				return err
 			}
 			expected := item.SourceInfo
-			if info := updated[item.Source]; info != nil {
+			if info := r.updated[item.Source]; info != nil {
 				expected = info
 			}
-			if _, err := checkSource(item.Source, expected); err != nil {
-				return result, err
+			sourceInfo, err := checkSource(item.Source, expected)
+			if err != nil {
+				return err
 			}
 			if op.Kind == plan.Shell {
-				if err := runShell(ctx, item.Source, *op.Command); err != nil {
-					return result, fmt.Errorf("apply stopped after %d operations: %w", result.Completed, err)
+				if err := runShell(r.ctx, item.Source, *op.Command); err != nil {
+					return fmt.Errorf("apply stopped after %d operations: %w", r.result.Completed, err)
 				}
 				info, err := checkSource(item.Source, nil)
 				if err != nil {
-					return result, err
+					return err
 				}
-				updated[item.Source] = info
-				result.Completed++
+				r.updated[item.Source] = info
+				r.result.Completed++
 				continue
 			}
-			if op.Kind != plan.Copy && copySkipped[item.Source] {
-				result.Skipped = append(result.Skipped, SkippedOp{item.Source, op.Kind, op.Dest, "earlier copy was skipped; source retained"})
+			if op.Kind != plan.Copy && r.copySkipped[item.Source] {
+				r.result.Skipped = append(r.result.Skipped, SkippedOp{item.Source, op.Kind, op.Dest, "earlier copy was skipped; source retained"})
 				continue
 			}
 			if op.OnConflict == "skip" && op.Dest != "" {
 				if _, err := os.Lstat(op.Dest); err == nil {
 					if op.Kind == plan.Copy {
-						copySkipped[item.Source] = true
+						r.copySkipped[item.Source] = true
 					}
-					result.Skipped = append(result.Skipped, SkippedOp{item.Source, op.Kind, op.Dest, "destination exists"})
+					r.result.Skipped = append(r.result.Skipped, SkippedOp{item.Source, op.Kind, op.Dest, "destination exists"})
 					continue
 				} else if !os.IsNotExist(err) {
-					return result, err
+					return err
 				}
 			}
 			if op.Kind == plan.Trash && op.Dest == "" {
-				err = trash(item.Source)
+				err = r.trash(item.Source)
 			} else {
-				err = execute(item.Source, op)
+				var copied bool
+				copied, err = execute(r.durability, item.Source, op)
+				if copied {
+					r.moved = append(r.moved, movedSource{item.Source, sourceInfo})
+				}
 			}
 			if err != nil {
-				return result, fmt.Errorf("apply stopped after %d operations: %w", result.Completed, err)
+				return fmt.Errorf("apply stopped after %d operations: %w", r.result.Completed, err)
 			}
-			result.Completed++
+			r.result.Completed++
 		}
 	}
-	return result, nil
+	return nil
 }
-func execute(source string, op plan.Op) error {
+
+// removeMovedSources removes the sources of cross-volume moves once their
+// copies are durable, and none of them if the flush fails. A source changed
+// since it was copied stays, since its copy no longer matches it.
+func (r *runner) removeMovedSources() error {
+	if len(r.moved) == 0 {
+		return nil
+	}
+	if err := r.durability.flush(); err != nil {
+		return err
+	}
+	for len(r.moved) > 0 {
+		source := r.moved[0]
+		if _, err := checkSource(source.path, source.info); err != nil {
+			return err
+		}
+		if err := os.Remove(source.path); err != nil {
+			return err
+		}
+		if err := r.durability.syncDir(filepath.Dir(source.path)); err != nil {
+			return err
+		}
+		r.moved = r.moved[1:]
+	}
+	return nil
+}
+
+// execute performs a copy, move, or trash into a directory. A move across
+// volumes copies the source and reports copied; the caller removes the source
+// once the copy is durable.
+func execute(d durability, source string, op plan.Op) (copied bool, err error) {
 	// The trash directory is private to the user; ordinary destinations are not.
 	mode := os.FileMode(0o755)
 	if op.Kind == plan.Trash {
 		mode = 0o700
 	}
-	if err := makeDirs(filepath.Dir(op.Dest), mode); err != nil {
-		return err
+	if err := d.makeDirs(filepath.Dir(op.Dest), mode); err != nil {
+		return false, err
 	}
 	switch op.Kind {
 	case plan.Copy:
-		return copyFile(source, op.Dest)
+		return false, copyFileWith(source, op.Dest, cloneFile, d.syncDir)
 	case plan.Move, plan.Trash:
-		return moveFile(source, op.Dest)
+		return moveFile(d, source, op.Dest)
 	default:
-		return fmt.Errorf("unsupported operation %q", op.Kind)
+		return false, fmt.Errorf("unsupported operation %q", op.Kind)
 	}
 }
-func moveFile(source, dest string) error {
+func moveFile(d durability, source, dest string) (copied bool, err error) {
 	if err := renameExclusive(source, dest); err == nil {
-		if err := syncDir(filepath.Dir(dest)); err != nil {
-			return err
+		if err := d.syncDir(filepath.Dir(dest)); err != nil {
+			return false, err
 		}
 		if filepath.Dir(source) != filepath.Dir(dest) {
-			return syncDir(filepath.Dir(source))
+			return false, d.syncDir(filepath.Dir(source))
 		}
-		return nil
+		return false, nil
 	} else if !errors.Is(err, syscall.EXDEV) {
-		return err
+		return false, err
 	}
-	if err := copyFile(source, dest); err != nil {
-		return err
+	if err := copyFileWith(source, dest, cloneFile, d.syncDir); err != nil {
+		return false, err
 	}
-	if err := os.Remove(source); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(source))
-}
-func copyFile(source, dest string) error {
-	return copyFileWith(source, dest, cloneFile, syncDir)
+	return true, nil
 }
 
 func copyFileWith(source, dest string, clone func(*os.File, string) error, syncParent func(string) error) error {
@@ -200,7 +268,7 @@ func copyFileWith(source, dest string, clone func(*os.File, string) error, syncP
 	if err := tmp.Chmod(info.Mode()); err != nil {
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
+	if err := syncOrdered(tmp); err != nil {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
