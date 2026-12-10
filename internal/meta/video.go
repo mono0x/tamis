@@ -31,7 +31,7 @@ func (p VideoProvider) Extract(ctx context.Context, base *Record, reader io.Read
 	var keys []string
 	var keyed, day, xml string
 	var mvhd *mp4.Mvhd
-	_, err := mp4.ReadBoxStructure(contextReader{ctx, reader}, func(h *mp4.ReadHandle) (interface{}, error) {
+	_, err := mp4.ReadBoxStructure(contextReader{ctx, newBufferedReader(reader)}, func(h *mp4.ReadHandle) (interface{}, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
