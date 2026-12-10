@@ -98,7 +98,7 @@ func TestExclusiveOperationsPreserveDestination(t *testing.T) {
 			if err := os.WriteFile(dest, []byte("existing"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := execute(source, plan.Op{Kind: kind, Dest: dest}); !os.IsExist(err) {
+			if _, err := execute(durability{}, source, plan.Op{Kind: kind, Dest: dest}); !os.IsExist(err) {
 				t.Fatalf("expected existence error, got %v", err)
 			}
 			for path, want := range map[string]string{source: "source", dest: "existing"} {

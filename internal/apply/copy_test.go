@@ -28,7 +28,7 @@ func testCopy(t *testing.T, clone func(*os.File, string) error) {
 	if err := os.Chtimes(source, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyFileWith(source, dest, clone, syncDir); err != nil {
+	if err := copyFileWith(source, dest, clone, durability{}.syncDir); err != nil {
 		t.Fatal(err)
 	}
 	src, err := os.Stat(source)
@@ -61,7 +61,7 @@ func TestCopyStopsOnCloneIOFailure(t *testing.T) {
 			if err := os.WriteFile(source, []byte("synthetic"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			err := copyFileWith(source, dest, func(*os.File, string) error { return cloneErr }, syncDir)
+			err := copyFileWith(source, dest, func(*os.File, string) error { return cloneErr }, durability{}.syncDir)
 			if !errors.Is(err, cloneErr) {
 				t.Fatalf("clone failure hidden: %v", err)
 			}
