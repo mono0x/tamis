@@ -4,9 +4,9 @@ go 1.27.3
 
 require (
 	github.com/abema/go-mp4 v1.7.4
-	github.com/bep/imagemeta v1.1.2
+	github.com/bep/imagemeta v1.2.0
 	github.com/evanoberholster/imagemeta v1.1.0
-	github.com/expr-lang/expr v1.17.8
+	github.com/expr-lang/expr v1.18.1
 	github.com/mono0x/trash v0.1.0
 	github.com/spf13/cobra v1.10.2
 	go.yaml.in/yaml/v4 v4.0.0
