@@ -31,7 +31,7 @@ func TestCopyPreservesXattrs(t *testing.T) {
 			if err := os.Chmod(source, 0o400); err != nil {
 				t.Fatal(err)
 			}
-			if err := copyFileWith(source, dest, clone, syncDir); err != nil {
+			if err := copyFileWith(source, dest, clone, durability{}.syncDir); err != nil {
 				t.Fatal(err)
 			}
 			for _, path := range []string{source, dest} {
