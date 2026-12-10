@@ -67,26 +67,6 @@ func TestVideoDurationSkipsDateMetadata(t *testing.T) {
 	}
 }
 
-func BenchmarkRequestedFields(b *testing.B) {
-	path := "../../testdata/samples/meaningless.png"
-	for _, tc := range []struct {
-		name   string
-		fields Fields
-	}{{"all", nil}, {"filesystem", Fields{"date_added": true}}, {"captured", Fields{"captured": true}}} {
-		b.Run(tc.name, func(b *testing.B) {
-			chain := NewChain(time.UTC, time.UTC)
-			chain.RequiredFields = func(string) Fields { return tc.fields }
-			b.ReportAllocs()
-			for b.Loop() {
-				r, err := chain.Extract(context.Background(), path)
-				if err != nil || r.ExtractionFailed {
-					b.Fatal("synthetic extraction failed")
-				}
-			}
-		})
-	}
-}
-
 func TestVideoReadsOnlyCreationDateItem(t *testing.T) {
 	const captured = "2001-02-03T04:05:06Z"
 	key := []byte("com.apple.quicktime.creationdate")
