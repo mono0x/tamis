@@ -16,13 +16,15 @@ import (
 type Template struct{ parts []templatePart }
 
 // A part is either a literal or an expression. For an expression, name is the
-// head of the filter pipeline and filters are the segments after it, both split
-// once at load time.
+// head of the filter pipeline and filters are the segments after it, each split
+// into fields once at load time. A segment that fails to split leaves its error
+// in err, which rendering reports where it would have met that segment.
 type templatePart struct {
 	literal    string
 	expression bool
 	name       string
-	filters    []string
+	filters    [][]string
+	err        error
 }
 
 var interpolation = regexp.MustCompile(`\{\{\s*(.*?)\s*\}\}`)
@@ -36,7 +38,18 @@ func compileTemplate(value string, vars map[string]string) Template {
 	last := 0
 	for _, loc := range interpolation.FindAllStringSubmatchIndex(value, -1) {
 		segments := strings.Split(value[loc[2]:loc[3]], "|")
-		parts = append(parts, templatePart{literal: value[last:loc[0]]}, templatePart{expression: true, name: strings.TrimSpace(segments[0]), filters: segments[1:]})
+		part := templatePart{expression: true, name: strings.TrimSpace(segments[0])}
+		for _, segment := range segments[1:] {
+			fields, err := splitFields(strings.TrimSpace(segment))
+			if err != nil {
+				part.err = err
+				break
+			}
+			if len(fields) > 0 {
+				part.filters = append(part.filters, fields)
+			}
+		}
+		parts = append(parts, templatePart{literal: value[last:loc[0]]}, part)
 		last = loc[1]
 	}
 	parts = append(parts, templatePart{literal: value[last:]})
@@ -85,14 +98,7 @@ func evalPipeline(part templatePart, env Env) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, segment := range part.filters {
-		fields, err := splitFields(strings.TrimSpace(segment))
-		if err != nil {
-			return "", err
-		}
-		if len(fields) == 0 {
-			continue
-		}
+	for _, fields := range part.filters {
 		switch fields[0] {
 		case "date":
 			if len(fields) != 2 {
@@ -161,6 +167,9 @@ func evalPipeline(part templatePart, env Env) (string, error) {
 		default:
 			return "", fmt.Errorf("unknown filter %q", fields[0])
 		}
+	}
+	if part.err != nil {
+		return "", part.err
 	}
 	if value == nil {
 		return "", nil
