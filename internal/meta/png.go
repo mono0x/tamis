@@ -24,7 +24,7 @@ func (p PNGTextProvider) Extract(ctx context.Context, base *Record, reader io.Re
 		return nil, err
 	}
 	r := base.clone()
-	reader = contextReader{ctx, reader}
+	reader = contextReader{ctx, newBufferedReader(reader)}
 	signature := make([]byte, 8)
 	if _, err := io.ReadFull(reader, signature); err != nil {
 		return nil, err
