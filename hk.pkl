@@ -14,20 +14,20 @@ local linters = new Mapping<String, Step> {
     }
   }
   ["pkl-format"] = Builtins.pkl_format
-  ["jactionlint"] {
+  ["arbitre"] {
     glob = List(".github/workflows/*.yml", ".github/workflows/*.yaml", "**/action.{yml,yaml}")
     batch = true
     diagnostic_format = "sarif"
     check = new CommandSpec {
-      command = "mise exec -- jactionlint --format sarif {{files}}"
+      command = "mise exec -- arbitre --format sarif {{files}}"
       effect = "read"
     }
     check_diff = new CommandSpec {
-      command = "mise exec -- hk util sarif-diff -- jactionlint --format sarif {{files}}"
+      command = "mise exec -- hk util sarif-diff -- arbitre --format sarif {{files}}"
       effect = "read"
     }
     fix = new CommandSpec {
-      command = "mise exec -- jactionlint --fix {{files}}"
+      command = "mise exec -- arbitre --fix {{files}}"
       effect = "write"
     }
   }
