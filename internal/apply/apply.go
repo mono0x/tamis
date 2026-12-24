@@ -47,11 +47,11 @@ func (v Validation) Run(ctx context.Context, opts Options) (Result, error) {
 }
 
 func (v Validation) run(ctx context.Context, opts Options, trash func(string) error) (Result, error) {
-	validated, err := validate(v.Plan, opts, verify)
+	validated, err := validate(ctx, v.Plan, opts, verify)
 	if err != nil {
 		return Result{}, err
 	}
-	r := &runner{ctx: ctx, trash: trash, durability: durability{}, copySkipped: map[string]bool{}, updated: map[string]os.FileInfo{}}
+	r := &runner{ctx: ctx, conflicts: validated.conflicts, trash: trash, durability: durability{}, copySkipped: map[string]bool{}, updated: map[string]os.FileInfo{}}
 	// Every copy runs and is flushed before any source is moved or trashed:
 	// one flush per device rather than one per file, and a failure part way
 	// stops before the first source leaves its place.
@@ -72,6 +72,7 @@ func (v Validation) run(ctx context.Context, opts Options, trash func(string) er
 }
 
 type runner struct {
+	conflicts   map[*plan.Op]bool
 	ctx         context.Context
 	trash       func(string) error
 	durability  durability
@@ -91,7 +92,8 @@ type movedSource struct {
 // operations of every item, in plan order.
 func (r *runner) phase(items []plan.Item, terminal bool) error {
 	for _, item := range items {
-		for _, op := range item.Ops {
+		for i := range item.Ops {
+			op := item.Ops[i]
 			if (op.Kind == plan.Move || op.Kind == plan.Trash) != terminal {
 				continue
 			}
@@ -123,11 +125,11 @@ func (r *runner) phase(items []plan.Item, terminal bool) error {
 				continue
 			}
 			if op.OnConflict == "skip" && op.Dest != "" {
-				if _, err := os.Lstat(op.Dest); err == nil {
+				if _, err := os.Lstat(op.Dest); err == nil || r.conflicts[&item.Ops[i]] {
 					if op.Kind == plan.Copy {
 						r.copySkipped[item.Source] = true
 					}
-					r.result.Skipped = append(r.result.Skipped, SkippedOp{item.Source, op.Kind, op.Dest, "destination exists"})
+					r.result.Skipped = append(r.result.Skipped, SkippedOp{item.Source, op.Kind, op.Dest, "destination exists or is reserved"})
 					continue
 				} else if !os.IsNotExist(err) {
 					return err

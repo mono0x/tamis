@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -14,8 +15,9 @@ import (
 )
 
 type Validation struct {
-	Plan     plan.Plan
-	Warnings []string
+	conflicts map[*plan.Op]bool
+	Plan      plan.Plan
+	Warnings  []string
 }
 
 // volume is the bytes written to one device, along with an existing directory
@@ -40,22 +42,35 @@ const (
 )
 
 func Validate(input plan.Plan, opts Options) (Validation, error) {
-	return validate(input, opts, assign)
+	return validate(context.Background(), input, opts, assign)
 }
 
-func validate(input plan.Plan, opts Options, p pass) (Validation, error) {
+func validate(ctx context.Context, input plan.Plan, opts Options, p pass) (Validation, error) {
 	result := Validation{Plan: input}
 	result.Plan.Items = slices.Clone(input.Items)
-	destinations := map[string]bool{}
+	destinations := reservations{occupied: map[string]bool{}, next: map[string]int{}}
+	if p == verify {
+		result.conflicts = map[*plan.Op]bool{}
+	}
 	sources := map[string]bool{}
 	moved := map[string]bool{}
 	copied := map[string]bool{}
 	required := map[uint64]volume{}
 	dirs := destDirs{}
 	for _, item := range input.Items {
-		sources[item.Source] = true
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		dir, err := dirs.lookup(filepath.Dir(item.Source))
+		if err != nil {
+			return result, fmt.Errorf("source %s: %w", item.Source, err)
+		}
+		sources[dir.key(filepath.Clean(item.Source))] = true
 	}
 	for itemIndex := range result.Plan.Items {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		item := &result.Plan.Items[itemIndex]
 		item.Ops = slices.Clone(item.Ops)
 		sourceInfo, err := checkSource(item.Source, item.SourceInfo)
@@ -109,23 +124,34 @@ func validate(input plan.Plan, opts Options, p pass) (Validation, error) {
 			if op.Dest == "" || !filepath.IsAbs(op.Dest) {
 				return result, fmt.Errorf("invalid destination %q", op.Dest)
 			}
-			if sources[op.Dest] {
+			op.Dest = filepath.Clean(op.Dest)
+			dir, dirErr := dirs.lookup(filepath.Dir(op.Dest))
+			if dirErr != nil && !opts.Force {
+				return result, dirErr
+			}
+			if sources[dir.key(op.Dest)] {
 				return result, fmt.Errorf("cycle: destination is another source: %s", op.Dest)
 			}
 			policy := op.OnConflict
 			if p == verify && policy == "rename" {
 				policy = "fail"
 			}
-			resolved, warnings, err := resolveConflict(filepath.Clean(op.Dest), policy, destinations)
+			resolved, skip, err := destinations.reserve(op.Dest, policy, dir)
 			if err != nil {
 				return result, err
 			}
-			if op.Kind == plan.Copy && policy == "skip" && len(warnings) > 0 {
-				warnings[0] += "; any later move/trash for " + item.Source + " will also be skipped"
-			}
-			result.Warnings = append(result.Warnings, warnings...)
 			op.Dest = resolved
-			destinations[resolved] = true
+			if skip {
+				warning := "skip existing destination: " + resolved
+				if op.Kind == plan.Copy {
+					warning += "; any later move/trash for " + item.Source + " will also be skipped"
+				}
+				result.Warnings = append(result.Warnings, warning)
+				if p == verify {
+					result.conflicts[op] = true
+				}
+				continue
+			}
 			device, written, err := validateDestination(dirs, sourceInfo, op)
 			if err != nil {
 				if opts.Force {
@@ -137,9 +163,9 @@ func validate(input plan.Plan, opts Options, p pass) (Validation, error) {
 			required[device] = volume{parent: written.parent, bytes: required[device].bytes + written.bytes}
 		}
 	}
-	for dest := range destinations {
+	for dest := range destinations.occupied {
 		for parent := filepath.Dir(dest); ; parent = filepath.Dir(parent) {
-			if destinations[parent] {
+			if destinations.occupied[parent] {
 				return result, fmt.Errorf("destination is also used as a directory: %s", parent)
 			}
 			if parent == filepath.Dir(parent) {
@@ -181,40 +207,52 @@ func checkSource(path string, expected os.FileInfo) (os.FileInfo, error) {
 	}
 	return info, nil
 }
-func resolveConflict(dest, policy string, occupied map[string]bool) (string, []string, error) {
-	exists := occupied[dest]
-	if !exists {
+
+type reservations struct {
+	occupied map[string]bool
+	next     map[string]int
+}
+
+func (r reservations) reserve(dest, policy string, dir destDir) (string, bool, error) {
+	key := dir.key(dest)
+	if !r.occupied[key] {
 		_, err := os.Lstat(dest)
-		if err != nil && !os.IsNotExist(err) {
-			return dest, nil, err
+		if os.IsNotExist(err) {
+			r.occupied[key] = true
+			return dest, false, nil
 		}
-		exists = err == nil
-	}
-	if !exists {
-		return dest, nil, nil
+		if err != nil {
+			return dest, false, err
+		}
 	}
 	switch policy {
 	case "skip":
-		return dest, []string{"skip existing destination: " + dest}, nil
+		r.occupied[key] = true
+		return dest, true, nil
 	case "rename":
 		ext := filepath.Ext(dest)
 		base := strings.TrimSuffix(filepath.Base(dest), ext)
-		for n := 2; ; n++ {
+		parent := filepath.Dir(dest)
+		for n := max(2, r.next[key]); ; n++ {
 			suffix := fmt.Sprintf("-%d%s", n, ext)
 			if len(suffix) >= plan.MaxNameBytes {
-				return dest, nil, fmt.Errorf("filename extension too long: %s", dest)
+				return dest, false, fmt.Errorf("filename extension too long: %s", dest)
 			}
-			candidate := filepath.Join(filepath.Dir(dest), plan.FitName(base, suffix)+suffix)
-			if !occupied[candidate] {
-				if _, err := os.Lstat(candidate); os.IsNotExist(err) {
-					return candidate, nil, nil
-				} else if err != nil {
-					return dest, nil, err
-				}
+			candidate := filepath.Join(parent, plan.FitName(base, suffix)+suffix)
+			candidateKey := dir.key(candidate)
+			if r.occupied[candidateKey] {
+				continue
+			}
+			if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+				r.next[key] = n + 1
+				r.occupied[candidateKey] = true
+				return candidate, false, nil
+			} else if err != nil {
+				return dest, false, err
 			}
 		}
 	default:
-		return dest, nil, fmt.Errorf("destination exists: %s", dest)
+		return dest, false, fmt.Errorf("destination exists: %s", dest)
 	}
 }
 
@@ -222,6 +260,7 @@ func resolveConflict(dest, policy string, occupied map[string]bool) (string, []s
 // nearest existing ancestor, its stat for the device id, and whether it is
 // writable.
 type destDir struct {
+	foldCase bool
 	path     string
 	info     os.FileInfo
 	writable error
@@ -241,7 +280,7 @@ func (d destDirs) lookup(dir string) (destDir, error) {
 	if err != nil {
 		return destDir{}, err
 	}
-	entry := destDir{path: path, info: info, writable: unix.Access(path, unix.W_OK)}
+	entry := destDir{path: path, foldCase: caseInsensitive(path), info: info, writable: unix.Access(path, unix.W_OK)}
 	d[dir] = entry
 	return entry, nil
 }

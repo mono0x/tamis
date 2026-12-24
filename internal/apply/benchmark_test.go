@@ -57,3 +57,23 @@ func BenchmarkRun(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkValidateRename(b *testing.B) {
+	dir := b.TempDir()
+	source := filepath.Join(dir, "source")
+	if err := os.WriteFile(source, nil, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	dest := filepath.Join(dir, "same.jpg")
+	ops := make([]plan.Op, 1000)
+	for i := range ops {
+		ops[i] = plan.Op{Kind: plan.Copy, Dest: dest, OnConflict: "rename"}
+	}
+	input := plan.Plan{Items: []plan.Item{{Source: source, Ops: ops}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Validate(input, Options{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

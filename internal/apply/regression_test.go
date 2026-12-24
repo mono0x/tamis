@@ -76,7 +76,8 @@ func TestRegressionLongConflict(t *testing.T) {
 	if err := os.WriteFile(dest, []byte("synthetic"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	resolved, _, err := resolveConflict(dest, "rename", map[string]bool{})
+	reserved := reservations{occupied: map[string]bool{}, next: map[string]int{}}
+	resolved, _, err := reserved.reserve(dest, "rename", destDir{})
 	if err != nil {
 		t.Fatal(err)
 	}

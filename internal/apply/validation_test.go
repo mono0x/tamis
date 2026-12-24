@@ -79,6 +79,10 @@ func TestRejectUnwritableDestinationPerDirectory(t *testing.T) {
 	if err := os.WriteFile(source, []byte("synthetic"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	existing := filepath.Join(locked, "existing")
+	if err := os.WriteFile(existing, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(locked, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +93,10 @@ func TestRejectUnwritableDestinationPerDirectory(t *testing.T) {
 	}}}}
 	if _, err := Validate(p, Options{}); err == nil || !strings.Contains(err.Error(), "not writable") {
 		t.Fatalf("unwritable destination accepted: %v", err)
+	}
+	skip := plan.Plan{Items: []plan.Item{{Source: source, Ops: []plan.Op{{Kind: plan.Copy, Dest: existing, OnConflict: "skip"}}}}}
+	if skipped, err := Validate(skip, Options{}); err != nil || len(skipped.Warnings) != 1 {
+		t.Fatalf("skipped copy required a writable destination: %+v %v", skipped, err)
 	}
 	v, err := Validate(p, Options{Force: true})
 	if err != nil || len(v.Warnings) != 1 || !strings.Contains(v.Warnings[0], "not writable") {
@@ -117,4 +125,78 @@ func TestValidateDoesNotMutateInput(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	assertContents(t, v.Plan.Items[0].Ops[0].Dest, "synthetic")
+}
+
+func TestRenameWithGapsAndReservations(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source")
+	for _, path := range []string{source, filepath.Join(dir, "x-2.jpg"), filepath.Join(dir, "x-5.jpg")} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ops []plan.Op
+	for _, name := range []string{"x.jpg", "x.jpg", "x-4.jpg", "x.jpg", "x.jpg"} {
+		ops = append(ops, plan.Op{Kind: plan.Copy, Dest: filepath.Join(dir, name), OnConflict: "rename"})
+	}
+	v, err := Validate(plan.Plan{Items: []plan.Item{{Source: source, Ops: ops}}}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"x.jpg", "x-3.jpg", "x-4.jpg", "x-6.jpg", "x-7.jpg"} {
+		if got := filepath.Base(v.Plan.Items[0].Ops[i].Dest); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}
+
+func TestSkipReservedMoveBeforeCopy(t *testing.T) {
+	dir := t.TempDir()
+	a, b, dest := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "out")
+	for _, path := range []string{a, b} {
+		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := plan.Plan{Items: []plan.Item{
+		{Source: a, Ops: []plan.Op{{Kind: plan.Move, Dest: dest}}},
+		{Source: b, Ops: []plan.Op{{Kind: plan.Copy, Dest: dest, OnConflict: "skip"}, {Kind: plan.Trash}}},
+	}}
+	result, err := Run(t.Context(), p, Options{TrashDir: filepath.Join(dir, "trash")})
+	if err != nil || result.Completed != 1 || len(result.Skipped) != 2 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	assertContents(t, dest, "a")
+	assertContents(t, b, "b")
+}
+
+func TestVolumeNameComparison(t *testing.T) {
+	for _, pair := range [][2]string{{"IMG.jpg", "img.jpg"}, {"σ.jpg", "ς.jpg"}, {"ß.jpg", "ss.jpg"}, {"s.jpg", "ſ.jpg"}, {"é.jpg", "e\u0301.jpg"}} {
+		dir := t.TempDir()
+		source := filepath.Join(dir, "source")
+		if err := os.WriteFile(source, []byte("synthetic"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		first, second := filepath.Join(dir, pair[0]), filepath.Join(dir, pair[1])
+		if err := os.WriteFile(first, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, lookup := os.Stat(second)
+		if err := os.Remove(first); err != nil {
+			t.Fatal(err)
+		}
+		p := plan.Plan{Items: []plan.Item{{Source: source, Ops: []plan.Op{
+			{Kind: plan.Copy, Dest: first}, {Kind: plan.Copy, Dest: second, OnConflict: "rename"},
+		}}}}
+		v, err := Validate(p, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if renamed := v.Plan.Items[0].Ops[1].Dest != second; renamed != (lookup == nil) {
+			t.Fatalf("%v renamed=%v lookup=%v", pair, renamed, lookup)
+		}
+		if _, err := v.Run(t.Context(), Options{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
