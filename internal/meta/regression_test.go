@@ -32,14 +32,16 @@ func TestRegressionVideoDuration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := []byte("0123456789abcdef<CreateDate>2001-02-03T04:05:06Z</CreateDate>")
+	dated := []byte("0123456789abcdef<CreateDate>2001-02-03T04:05:06Z</CreateDate>")
 	var b bytes.Buffer
 	b.Write(data)
-	if err := binary.Write(&b, binary.BigEndian, uint32(8+len(payload))); err != nil {
-		t.Fatal(err)
+	for _, payload := range [][]byte{dated, []byte("0123456789abcdefunrelated")} {
+		if err := binary.Write(&b, binary.BigEndian, uint32(8+len(payload))); err != nil {
+			t.Fatal(err)
+		}
+		b.WriteString("uuid")
+		b.Write(payload)
 	}
-	b.WriteString("uuid")
-	b.Write(payload)
 	s := filepath.Join(t.TempDir(), "x.mp4")
 	if err := os.WriteFile(s, b.Bytes(), 0600); err != nil {
 		t.Fatal(err)

@@ -86,7 +86,9 @@ func (p VideoProvider) Extract(ctx context.Context, base *Record, reader io.Read
 			if h.BoxInfo.Size <= 1<<20 {
 				var data bytes.Buffer
 				if _, readErr := h.ReadData(&data); readErr == nil {
-					xml = findXMLDate(data.String())
+					if date := findXMLDate(data.String()); date != "" {
+						xml = date
+					}
 				}
 			}
 		default:
