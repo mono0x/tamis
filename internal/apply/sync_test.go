@@ -25,7 +25,7 @@ func TestCopyReportsDirectorySyncFailureAndKeepsSource(t *testing.T) {
 			if err := os.WriteFile(source, []byte("synthetic"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			err := copyFileWith(source, dest, clone, func(parent string) error {
+			err := copyFileWith(t.Context(), source, dest, clone, func(parent string) error {
 				if parent != dir {
 					t.Fatalf("wrong sync target: %s", parent)
 				}

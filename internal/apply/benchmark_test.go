@@ -35,7 +35,7 @@ func BenchmarkRun(b *testing.B) {
 					if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
 						b.Fatal(err)
 					}
-					if err := copyFileWith(original, source, cloneFile, func(string) error { return nil }); err != nil {
+					if err := copyFileWith(b.Context(), original, source, cloneFile, func(string) error { return nil }); err != nil {
 						b.Fatal(err)
 					}
 					ops := []plan.Op{{Kind: plan.Copy, Dest: filepath.Join(root, "archive", filepath.Base(source)), OnConflict: "fail"}}

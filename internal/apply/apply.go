@@ -139,7 +139,7 @@ func (r *runner) phase(items []plan.Item, terminal bool) error {
 				err = r.trash(item.Source)
 			} else {
 				var copied bool
-				copied, err = execute(r.durability, item.Source, op)
+				copied, err = execute(r.ctx, r.durability, item.Source, op)
 				if copied {
 					r.moved = append(r.moved, movedSource{item.Source, sourceInfo})
 				}
@@ -182,7 +182,7 @@ func (r *runner) removeMovedSources() error {
 // execute performs a copy, move, or trash into a directory. A move across
 // volumes copies the source and reports copied; the caller removes the source
 // once the copy is durable.
-func execute(d durability, source string, op plan.Op) (copied bool, err error) {
+func execute(ctx context.Context, d durability, source string, op plan.Op) (copied bool, err error) {
 	// The trash directory is private to the user; ordinary destinations are not.
 	mode := os.FileMode(0o755)
 	if op.Kind == plan.Trash {
@@ -193,14 +193,14 @@ func execute(d durability, source string, op plan.Op) (copied bool, err error) {
 	}
 	switch op.Kind {
 	case plan.Copy:
-		return false, copyFileWith(source, op.Dest, cloneFile, d.syncDir)
+		return false, copyFileWith(ctx, source, op.Dest, cloneFile, d.syncDir)
 	case plan.Move, plan.Trash:
-		return moveFile(d, source, op.Dest)
+		return moveFile(ctx, d, source, op.Dest)
 	default:
 		return false, fmt.Errorf("unsupported operation %q", op.Kind)
 	}
 }
-func moveFile(d durability, source, dest string) (copied bool, err error) {
+func moveFile(ctx context.Context, d durability, source, dest string) (copied bool, err error) {
 	if err := renameExclusive(source, dest); err == nil {
 		if err := d.syncDir(filepath.Dir(dest)); err != nil {
 			return false, err
@@ -212,13 +212,13 @@ func moveFile(d durability, source, dest string) (copied bool, err error) {
 	} else if !errors.Is(err, syscall.EXDEV) {
 		return false, err
 	}
-	if err := copyFileWith(source, dest, cloneFile, d.syncDir); err != nil {
+	if err := copyFileWith(ctx, source, dest, cloneFile, d.syncDir); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func copyFileWith(source, dest string, clone func(*os.File, string) error, syncParent func(string) error) error {
+func copyFileWith(ctx context.Context, source, dest string, clone func(*os.File, string) error, syncParent func(string) error) error {
 	src, err := os.Open(source)
 	if err != nil {
 		return err
@@ -253,8 +253,18 @@ func copyFileWith(source, dest string, clone func(*os.File, string) error, syncP
 	}
 	defer func() { _ = tmp.Close() }()
 	if cloneErr != nil {
-		if _, err := io.Copy(tmp, src); err != nil {
-			return err
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			const chunk = 8 << 20
+			n, err := io.Copy(tmp, io.LimitReader(src, chunk))
+			if err != nil {
+				return err
+			}
+			if n < chunk {
+				break
+			}
 		}
 	}
 	// A clone may inherit a read-only mode; preserve attributes before restoring it.
@@ -273,7 +283,20 @@ func copyFileWith(source, dest string, clone func(*os.File, string) error, syncP
 	if err := syncOrdered(tmp); err != nil {
 		return err
 	}
+	copied, err := tmp.Stat()
+	if err != nil {
+		return err
+	}
+	if copied.Size() != info.Size() {
+		return fmt.Errorf("incomplete copy of %s: got %d bytes, expected %d", source, copied.Size(), info.Size())
+	}
 	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := checkSource(source, info); err != nil {
 		return err
 	}
 	if err := renameExclusive(tmpName, dest); err != nil {

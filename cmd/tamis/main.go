@@ -7,10 +7,12 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	applypkg "github.com/mono0x/tamis/internal/apply"
@@ -83,7 +85,14 @@ func newOperationCommand(opts *options, dryRun bool) *cobra.Command {
 		if dryRun {
 			return nil
 		}
-		result, err := validated.Run(cmd.Context(), applyOptions)
+		signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+		if !signal.Ignored(syscall.SIGHUP) {
+			signals = append(signals, syscall.SIGHUP)
+		}
+		ctx, stop := signal.NotifyContext(cmd.Context(), signals...)
+		defer stop()
+		context.AfterFunc(ctx, stop)
+		result, err := validated.Run(ctx, applyOptions)
 		for _, skip := range result.Skipped {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "skip %s %s → %s: %s\n", skip.Kind, skip.Source, skip.Dest, skip.Reason)
 		}

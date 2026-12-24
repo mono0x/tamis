@@ -2,9 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mono0x/tamis/internal/plan"
@@ -80,5 +85,46 @@ func TestShellPreviewAndApply(t *testing.T) {
 		if err != nil || string(data) != "synthetic sample" {
 			t.Fatalf("wrong output: %q %v", data, err)
 		}
+	}
+}
+
+func TestInterruptStopsShellBeforeCopy(t *testing.T) {
+	config, source, dest := commandFixture(t, "copy", "fail")
+	data, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, config, []byte(strings.Replace(string(data), "    actions:\n", `    actions:
+      - shell:
+          run: 'echo $$ > "$TAMIS_FILE.pid"; kill -INT "$PPID"; sleep 3; printf changed > "$TAMIS_FILE"'
+`, 1)))
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	_, _, err = executeCommand("", "apply", config)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+	marker, err := os.ReadFile(source + ".pid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(marker)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("shell %d still running: %v", pid, err)
+	}
+	after, err := os.ReadFile(source)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("source changed: %v", err)
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatalf("unexpected copy: %v", err)
 	}
 }
