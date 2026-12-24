@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/parser"
@@ -37,8 +39,20 @@ func filterFields(condition string) (meta.Fields, error) {
 	return v.fields, nil
 }
 
-func (t Template) validateFields(fields meta.Fields) error {
+func (t Template) validateFields(fields meta.Fields, capture *regexp.Regexp) error {
 	for _, part := range t.parts {
+		if !part.expression {
+			continue
+		}
+		if part.err != nil {
+			return part.err
+		}
+		if _, err := envValue(part.name, Env{}); err != nil {
+			return err
+		}
+		if name, ok := strings.CutPrefix(part.name, meta.FieldCapture+"."); ok && (capture == nil || name == "" || capture.SubexpIndex(name) < 0) {
+			return fmt.Errorf("unknown capture group %q", name)
+		}
 		switch part.name {
 		case meta.FieldCaptured, meta.FieldMTime, meta.FieldCTime, meta.FieldDateAdded, meta.FieldMake, meta.FieldModel, meta.FieldLens:
 			if !fields.Has(part.name) {

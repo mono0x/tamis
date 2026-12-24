@@ -152,6 +152,12 @@ func (c *Config) defaultsAndValidate() error {
 		if err != nil {
 			return fmt.Errorf("vars.%s: %w", key, err)
 		}
+		for _, token := range interpolation.FindAllString(expanded, -1) {
+			name := strings.TrimPrefix(token[2:len(token)-2], "vars.")
+			if _, nested := c.Vars[name]; nested {
+				return fmt.Errorf("vars.%s cannot reference vars.%s", key, name)
+			}
+		}
 		c.Vars[key] = expanded
 	}
 	return nil

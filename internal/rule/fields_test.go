@@ -76,3 +76,26 @@ func TestFilterFieldReferencesAreSyntactic(t *testing.T) {
 		t.Fatal("accepted dynamic environment")
 	}
 }
+
+func TestInvalidTemplatesFailAtLoad(t *testing.T) {
+	for _, value := range []string{
+		"{{typo}}", "{{capture.typo}}", "{{basename | typo}}", "{{basename | lower x}}",
+		"{{basename | trunc -1}}", "{{basename | pad bad}}",
+		"{{basename | slice 2 1}}", "{{basename | slice 1}}",
+		"{{basename | default \"missing}}", "{{basename | date}}",
+	} {
+		cfg := &Config{Version: 1, Rules: []Rule{{Name: "r", Location: "/input", When: "false", Actions: []Action{{Copy: "/output/" + value}}}}}
+		if _, err := New(cfg); err == nil {
+			t.Errorf("accepted %s", value)
+		}
+	}
+}
+
+func TestRejectNestedVars(t *testing.T) {
+	for _, value := range []string{"{{root}}/archive", "{{vars.root}}/archive"} {
+		cfg := &Config{Version: 1, Vars: map[string]string{"root": "/output", "archive": value}, Rules: []Rule{{Name: "r", Location: "/input", Actions: []Action{{Copy: "{{archive}}/"}}}}}
+		if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "vars.archive") {
+			t.Fatalf("%s: %v", value, err)
+		}
+	}
+}

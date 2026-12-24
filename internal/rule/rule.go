@@ -129,7 +129,7 @@ func compile(cfg *Config) (*Compiled, error) {
 				}
 			}
 			for _, t := range templates {
-				if err := t.validateFields(cr.fields); err != nil {
+				if err := t.validateFields(cr.fields, cr.capture); err != nil {
 					return nil, fmt.Errorf("rule %q: %w", r.Name, err)
 				}
 			}

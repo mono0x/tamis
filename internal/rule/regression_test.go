@@ -42,7 +42,7 @@ func TestRegressionTrunc(t *testing.T) {
 func TestRegressionCaptureLeak(t *testing.T) {
 	d := t.TempDir()
 	p := filepath.Join(d, "config.yaml")
-	if err := os.WriteFile(p, []byte("version: 1\nrules:\n  - name: first\n    location: /synthetic\n    capture: '^(?P<value>.+)$'\n    when: 'false'\n  - name: second\n    location: /synthetic\n    when: 'capture.value == \"a\"'\n    actions:\n      - copy: '/archive/{{capture.value}}'\n"), 0600); err != nil {
+	if err := os.WriteFile(p, []byte("version: 1\nrules:\n  - name: first\n    location: /synthetic\n    capture: '^(?P<value>.+)$'\n    when: 'false'\n  - name: second\n    location: /synthetic\n    when: 'capture.value == \"a\"'\n    actions:\n      - copy: '/archive/'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(p)

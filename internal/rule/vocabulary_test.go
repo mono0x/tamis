@@ -42,7 +42,7 @@ func TestTemplateListsNameResolvableVariables(t *testing.T) {
 		}
 	}
 	for _, name := range []string{meta.FieldCaptured, meta.FieldMTime, meta.FieldCTime, meta.FieldDateAdded, meta.FieldMake, meta.FieldModel, meta.FieldLens} {
-		if err := compileTemplate("{{"+name+"}}", nil).validateFields(meta.Fields{}); err == nil {
+		if err := compileTemplate("{{"+name+"}}", nil).validateFields(meta.Fields{}, nil); err == nil {
 			t.Fatalf("%q may be used in a template without being declared in when", name)
 		}
 		if _, err := envValue(name, Env{}); err != nil {

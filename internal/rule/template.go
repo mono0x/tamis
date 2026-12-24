@@ -23,16 +23,21 @@ type templatePart struct {
 	literal    string
 	expression bool
 	name       string
-	filters    [][]string
+	filters    []templateFilter
 	err        error
 }
 
 var interpolation = regexp.MustCompile(`\{\{\s*(.*?)\s*\}\}`)
 
 func compileTemplate(value string, vars map[string]string) Template {
-	for key, replacement := range vars {
-		value = strings.ReplaceAll(value, "{{"+key+"}}", replacement)
-		value = strings.ReplaceAll(value, "{{vars."+key+"}}", replacement)
+	if len(vars) > 0 {
+		value = interpolation.ReplaceAllStringFunc(value, func(token string) string {
+			key := strings.TrimPrefix(token[2:len(token)-2], "vars.")
+			if replacement, ok := vars[key]; ok {
+				return replacement
+			}
+			return token
+		})
 	}
 	var parts []templatePart
 	last := 0
@@ -46,7 +51,12 @@ func compileTemplate(value string, vars map[string]string) Template {
 				break
 			}
 			if len(fields) > 0 {
-				part.filters = append(part.filters, fields)
+				filter, err := compileFilter(fields)
+				if err != nil {
+					part.err = err
+					break
+				}
+				part.filters = append(part.filters, filter)
 			}
 		}
 		parts = append(parts, templatePart{literal: value[last:loc[0]]}, part)
@@ -79,7 +89,7 @@ func (t Template) render(env Env, path bool) (string, error) {
 			if strings.ContainsAny(value, "\\\x00") || (!multiComponent[part.name] && strings.Contains(value, "/")) {
 				return "", fmt.Errorf("template variable %q contains a path separator or NUL; use slug for a path component", part.name)
 			}
-			for _, component := range strings.Split(value, "/") {
+			for component := range strings.SplitSeq(value, "/") {
 				if component == "." || component == ".." {
 					return "", fmt.Errorf("template variable %q contains an unsafe path component", part.name)
 				}
@@ -93,79 +103,90 @@ func (t Template) render(env Env, path bool) (string, error) {
 // Paths and date layouts may span directories; metadata values may not.
 var multiComponent = map[string]bool{meta.FieldPath: true, meta.FieldRelPath: true, meta.FieldCaptured: true, meta.FieldMTime: true, meta.FieldCTime: true, meta.FieldDateAdded: true}
 
+type templateFilter struct {
+	name, argument string
+	first, end     int
+}
+
+func compileFilter(fields []string) (templateFilter, error) {
+	f := templateFilter{name: fields[0]}
+	var err error
+	switch f.name {
+	case "slug", "lower", "upper":
+		if len(fields) != 1 {
+			return f, fmt.Errorf("%s takes no arguments", f.name)
+		}
+	case "date", "default":
+		if len(fields) != 2 {
+			return f, fmt.Errorf("%s requires one argument", f.name)
+		}
+		f.argument = fields[1]
+	case "pad", "trunc":
+		if len(fields) != 2 {
+			return f, fmt.Errorf("%s requires one integer", f.name)
+		}
+		f.first, err = strconv.Atoi(fields[1])
+		if f.name == "trunc" && f.first < 0 {
+			return f, fmt.Errorf("trunc length must be non-negative")
+		}
+	case "slice":
+		if len(fields) != 3 {
+			return f, fmt.Errorf("slice requires start and end")
+		}
+		f.first, err = strconv.Atoi(fields[1])
+		if err == nil {
+			f.end, err = strconv.Atoi(fields[2])
+		}
+		if err == nil && (f.first < 0 || f.end < f.first) {
+			return f, fmt.Errorf("invalid slice %d:%d", f.first, f.end)
+		}
+	default:
+		return f, fmt.Errorf("unknown filter %q", f.name)
+	}
+	return f, err
+}
+
+func templateString(value any) string {
+	if s, ok := value.(string); ok {
+		return s
+	}
+	return fmt.Sprint(value)
+}
+
 func evalPipeline(part templatePart, env Env) (string, error) {
 	value, err := envValue(part.name, env)
 	if err != nil {
 		return "", err
 	}
-	for _, fields := range part.filters {
-		switch fields[0] {
+	for _, filter := range part.filters {
+		switch filter.name {
 		case "date":
-			if len(fields) != 2 {
-				return "", fmt.Errorf("date requires layout")
-			}
 			tm, ok := value.(interface{ Format(string) string })
 			if !ok {
 				return "", fmt.Errorf("date input is nil or not time")
 			}
-			value = tm.Format(fields[1])
+			value = tm.Format(filter.argument)
 		case "slug":
-			value = slug(fmt.Sprint(value))
+			value = slug(templateString(value))
 		case "lower":
-			value = strings.ToLower(fmt.Sprint(value))
+			value = strings.ToLower(templateString(value))
 		case "upper":
-			value = strings.ToUpper(fmt.Sprint(value))
+			value = strings.ToUpper(templateString(value))
 		case "pad":
-			if len(fields) != 2 {
-				return "", fmt.Errorf("pad requires width")
-			}
-			width, e := strconv.Atoi(fields[1])
-			if e != nil {
-				return "", e
-			}
-			value = fmt.Sprintf("%0*s", width, fmt.Sprint(value))
+			value = fmt.Sprintf("%0*s", filter.first, templateString(value))
 		case "default":
-			if len(fields) != 2 {
-				return "", fmt.Errorf("default requires value")
-			}
-			if value == nil || fmt.Sprint(value) == "" {
-				value = fields[1]
+			if value == nil || templateString(value) == "" {
+				value = filter.argument
 			}
 		case "trunc":
-			if len(fields) != 2 {
-				return "", fmt.Errorf("trunc requires length")
-			}
-			n, e := strconv.Atoi(fields[1])
-			if e != nil {
-				return "", e
-			}
-			if n < 0 {
-				return "", fmt.Errorf("trunc length must be non-negative")
-			}
-			r := []rune(fmt.Sprint(value))
-			if len(r) > n {
-				r = r[:n]
-			}
-			value = string(r)
+			runes := []rune(templateString(value))
+			value = string(runes[:min(len(runes), filter.first)])
 		case "slice":
-			if len(fields) != 3 {
-				return "", fmt.Errorf("slice requires start and end")
+			runes := []rune(templateString(value))
+			if filter.end > len(runes) {
+				return "", fmt.Errorf("slice %d:%d out of range", filter.first, filter.end)
 			}
-			start, e := strconv.Atoi(fields[1])
-			if e != nil {
-				return "", e
-			}
-			end, e := strconv.Atoi(fields[2])
-			if e != nil {
-				return "", e
-			}
-			runes := []rune(fmt.Sprint(value))
-			if start < 0 || end < start || end > len(runes) {
-				return "", fmt.Errorf("slice %d:%d out of range", start, end)
-			}
-			value = string(runes[start:end])
-		default:
-			return "", fmt.Errorf("unknown filter %q", fields[0])
+			value = string(runes[filter.first:filter.end])
 		}
 	}
 	if part.err != nil {
@@ -174,7 +195,7 @@ func evalPipeline(part templatePart, env Env) (string, error) {
 	if value == nil {
 		return "", nil
 	}
-	return fmt.Sprint(value), nil
+	return templateString(value), nil
 }
 
 func splitFields(value string) ([]string, error) {
