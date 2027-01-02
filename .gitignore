@@ -2,3 +2,4 @@
 /dist/
 /coverage.out
 /.env
+/internal/apply/testdata/rapid/

@@ -12,6 +12,7 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
+	pgregory.net/rapid v1.3.0
 )
 
 require (
