@@ -29,6 +29,7 @@ func TestDestinationAllowsPathsDatesAndSlug(t *testing.T) {
 		{`/archive/{{captured | date "2006/01"}}/`, "/archive/2001/02/"},
 		{`/archive/{{relpath}}`, "/archive/nested/synthetic.jpg"},
 		{`{{path}}`, env.Path},
+		{`/archive/{{model | slug}}/../lit`, "/archive/synthetic-camera/../lit"},
 		{`/archive/{{model | slug}}/`, "/archive/synthetic-camera/"},
 	} {
 		got, err := compileTemplate(tc.template, nil).RenderPath(env)
@@ -59,6 +60,14 @@ func TestRenameRejectsDirectoryComponents(t *testing.T) {
 		action := compiledAction{kind: "move", dest: compileTemplate("/archive/", nil), rename: &rename}
 		if _, err := renderAction(action, Env{Model: value}, &meta.Record{Path: "/inbox/synthetic.jpg"}, false); err == nil {
 			t.Fatalf("unsafe rename accepted: %q", value)
+		}
+	}
+}
+
+func TestDestinationRejectsAssembledDotComponents(t *testing.T) {
+	for _, value := range []string{"/archive/{{model}}.", "/archive/.{{model}}./x", "/archive/..{{path}}", "/archive/{{path}}../x"} {
+		if got, err := compileTemplate(value, nil).RenderPath(Env{Path: "/nested/"}); err == nil {
+			t.Fatalf("%q expanded to %q", value, got)
 		}
 	}
 }

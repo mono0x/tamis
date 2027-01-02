@@ -8,9 +8,12 @@ import "unicode/utf8"
 const MaxNameBytes = 255
 
 // FitName trims base so that base+suffix stays within MaxNameBytes, never
-// splitting a rune.
+// splitting a rune. If suffix alone exceeds the budget, FitName returns "".
 func FitName(base, suffix string) string {
 	limit := MaxNameBytes - len(suffix)
+	if limit <= 0 {
+		return ""
+	}
 	for len(base) > limit {
 		_, size := utf8.DecodeLastRuneInString(base)
 		base = base[:len(base)-size]

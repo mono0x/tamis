@@ -76,26 +76,48 @@ func (t Template) RenderPath(env Env) (string, error) {
 
 func (t Template) render(env Env, path bool) (string, error) {
 	var out strings.Builder
+	componentStart := 0
+	dynamic := false
+	unsafe := func() bool {
+		component := out.String()[componentStart:]
+		return dynamic && (component == "." || component == "..")
+	}
 	for _, part := range t.parts {
-		if !part.expression {
-			out.WriteString(part.literal)
+		value := part.literal
+		if part.expression {
+			var err error
+			value, err = evalPipeline(part, env)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !path {
+			out.WriteString(value)
 			continue
 		}
-		value, err := evalPipeline(part, env)
-		if err != nil {
-			return "", err
+		if part.expression && (strings.ContainsAny(value, "\\\x00") || (!multiComponent[part.name] && strings.Contains(value, "/"))) {
+			return "", fmt.Errorf("template variable %q contains a path separator or NUL; use slug for a path component", part.name)
 		}
-		if path {
-			if strings.ContainsAny(value, "\\\x00") || (!multiComponent[part.name] && strings.Contains(value, "/")) {
-				return "", fmt.Errorf("template variable %q contains a path separator or NUL; use slug for a path component", part.name)
+		for {
+			fragment, more, found := strings.Cut(value, "/")
+			if part.expression && (fragment == "." || fragment == "..") {
+				return "", fmt.Errorf("template variable %q contains an unsafe path component", part.name)
 			}
-			for component := range strings.SplitSeq(value, "/") {
-				if component == "." || component == ".." {
-					return "", fmt.Errorf("template variable %q contains an unsafe path component", part.name)
-				}
+			out.WriteString(fragment)
+			dynamic = dynamic || part.expression
+			if !found {
+				break
 			}
+			if unsafe() {
+				return "", fmt.Errorf("template expands to an unsafe path component")
+			}
+			out.WriteByte('/')
+			componentStart, dynamic = out.Len(), false
+			value = more
 		}
-		out.WriteString(value)
+	}
+	if unsafe() {
+		return "", fmt.Errorf("template expands to an unsafe path component")
 	}
 	return out.String(), nil
 }
@@ -291,12 +313,13 @@ func normalizeFilename(name string, windows bool) string {
 		return r
 	}, name))
 	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
 	if len(ext) > plan.MaxNameBytes {
-		base, ext = name, ""
+		name = plan.FitName(name, "")
+		ext = filepath.Ext(name)
 	}
+	base := plan.FitName(strings.TrimSuffix(name, ext), ext)
 	if windows && reservedWindowsNames.MatchString(base) {
-		base = "_" + base
+		base = plan.FitName("_"+base, ext)
 	}
-	return plan.FitName(base, ext) + ext
+	return base + ext
 }
