@@ -17,6 +17,7 @@ The toolchain and development tasks are defined in `mise.toml` (`mise trust && m
 ```sh
 mise run build         # CGO_ENABLED=0 static build of ./cmd/tamis
 mise run test          # gotestsum -race ./... on the host OS
+mise run test-filesystems  # macOS only, disposable APFS, APFSX and exFAT RAM disks
 mise run fix           # hk fix --all (dprint, gofmt, hk-validate, arbitre) — run before committing
 mise run lint          # go vet + staticcheck + errcheck + govulncheck for both targets
 hk check --all         # OS-independent: format + hk-validate + arbitre, no writes
@@ -37,7 +38,7 @@ mise run verify-meta-diff   # diffs `tamis scan` vs `exiftool -j -G -n -r` over 
 
 `hk check --all` runs OS-independent checks. `mise run lint` runs `go vet`, staticcheck, errcheck, and govulncheck for both `darwin/arm64` and `linux/amd64`, with `CGO_ENABLED=0`, regardless of the host OS. `scripts/check-go.sh` owns these analysis targets. Go analysis runs only through mise tasks (`mise run lint:vet` for go vet alone), not through hk or Git/editor hooks.
 
-CI (`.github/workflows/ci.yml`) runs `hk check --all`, `go mod verify`, and `mise run lint` in separate steps once on Ubuntu, and `mise run test` and `mise run build` on both macOS and Ubuntu. A separate `runtime-exec-boundary` job permits `"os/exec"` only in `internal/apply/shell.go`.
+CI (`.github/workflows/ci.yml`) runs `hk check --all`, `go mod verify`, and `mise run lint` in separate steps once on Ubuntu, and `mise run test` and `mise run build` on both macOS and Ubuntu. The macOS test job also runs `mise run test-filesystems`. A separate `runtime-exec-boundary` job permits `"os/exec"` only in `internal/apply/shell.go`.
 
 ## Architecture
 

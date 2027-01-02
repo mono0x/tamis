@@ -46,6 +46,8 @@ jobs:
         with:
           version: 2026.12.11
       - run: mise run test
+      - if: ${{ runner.os == 'macOS' }}
+        run: mise run test-filesystems
       - run: mise run build
 
   runtime-exec-boundary:

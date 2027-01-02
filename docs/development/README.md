@@ -28,6 +28,16 @@ mise exec -- go test ./internal/meta -run TestSyntheticFixtures
 mise run bench
 ```
 
+## Test filesystems on macOS
+
+```sh
+mise run test-filesystems
+```
+
+This task also runs in macOS CI. It uses Python 3, `hdiutil` and `diskutil` to create one temporary 128 MiB RAM disk at a time. It tests APFS, case-sensitive APFS and exFAT in order and detaches each disk after testing. It accepts no device or mount point arguments.
+
+The tests compare filename conflicts with actual case sensitivity and copy and move synthetic files to a temporary directory on the host. On both APFS variants they also exercise source aliases, Unicode filenames and generated copy and move sequences. On macOS, exFAT lacks exclusive rename support. The tests verify that copies and moves to exFAT fail without replacing existing files or removing sources.
+
 ## Work with test media
 
 Development must never modify, move, copy, rename, trash, or delete real media or other user data. Never run `tamis apply` against real sources or destinations. Mutation tests must use `t.TempDir()` or an explicitly created directory under the repository or system temporary directory. Read [Real-data safety](../../AGENTS.md#real-data-safety) before working with files.
