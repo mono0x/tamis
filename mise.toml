@@ -24,6 +24,10 @@ run = "go run ./cmd/tamis"
 [tasks.test]
 run = "go tool gotestsum -- {{vars.testopts}}"
 
+[tasks.test-filesystems]
+description = "Test apply on disposable APFS, APFSX and exFAT RAM disks (macOS)"
+run = "python3 scripts/test-filesystems.py"
+
 [tasks."check:mod"]
 run = "go mod verify"
 

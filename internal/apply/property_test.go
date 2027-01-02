@@ -33,6 +33,15 @@ func checkFiles(t *rapid.T, dir string, want map[string]string) {
 		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
+		// macOS stores extended attributes in AppleDouble files on exFAT.
+		if name, ok := strings.CutPrefix(entry.Name(), "._"); ok {
+			if _, expected := want[filepath.Join(filepath.Dir(path), name)]; expected {
+				return nil
+			}
+		}
+		if _, expected := want[path]; !expected {
+			return fmt.Errorf("unexpected file %s", path)
+		}
 		data, err := os.ReadFile(path)
 		got[path] = string(data)
 		return err
