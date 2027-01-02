@@ -26,6 +26,8 @@ Missing rule locations are treated as having no matching files. If part of an ex
 
 Before execution, Tamis checks that sources still match their scanned identity, size, and modification time. A changed source stops execution. Existing destinations are never overwritten, including with `--force`. A new conflict during execution stops the run without silently choosing a different destination from the validated plan.
 
+Use the same path for an input across rules. If two source paths refer to the same directory entry, for example through a symlink in a parent directory, `preview` and `apply` reject the plan even for copy-only rules or with `--force`. Separate hard links count as distinct entries.
+
 A final `move` or `trash` runs only if every preceding copy for that input succeeded, including copies from earlier rules. If any copy is skipped because its destination exists, remaining copies still run, but the final move/trash is skipped and the source remains. Existing files are not compared for equality. `preview` warns when an existing copy destination will cause this; displayed move/trash operations remain conditional on copy success. `apply` reports skip reasons on stderr and includes skipped operations in the JSON result's `skipped` array.
 
 `apply` runs every shell action and copy first, then every move and trash, so an error during the first stage leaves every source in place. Errors stop execution; completed copies and shell edits are not rolled back. A shell action can edit the original before copying, and a later copy skip leaves that edited source in place. See [shell actions](../configuration/README.md#shell) for execution constraints and an example.

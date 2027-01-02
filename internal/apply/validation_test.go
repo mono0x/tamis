@@ -2,6 +2,7 @@ package apply
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,5 +199,67 @@ func TestVolumeNameComparison(t *testing.T) {
 		if _, err := v.Run(t.Context(), Options{}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestSourceAliases(t *testing.T) {
+	dir := t.TempDir()
+	real, alias, other := filepath.Join(dir, "real"), filepath.Join(dir, "alias"), filepath.Join(dir, "other")
+	for _, parent := range []string{real, other} {
+		if err := os.Mkdir(parent, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	source, existing := filepath.Join(real, "file"), filepath.Join(dir, "existing")
+	for _, path := range []string{source, existing, filepath.Join(other, "file")} {
+		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(real, "link")
+	if err := os.Link(source, link); err != nil {
+		t.Fatal(err)
+	}
+	check := func(second string, reject bool) {
+		t.Helper()
+		input := plan.Plan{Items: []plan.Item{
+			{Source: source, Ops: []plan.Op{{Kind: plan.Copy, Dest: existing, OnConflict: "skip"}}},
+			{Source: second, Ops: []plan.Op{{Kind: plan.Trash}}},
+		}}
+		for _, force := range []bool{false, true} {
+			_, err := Validate(input, Options{Force: force, TrashDir: filepath.Join(dir, "trash")})
+			if reject {
+				if err == nil || !strings.Contains(err.Error(), source) || !strings.Contains(err.Error(), second) {
+					t.Fatalf("expected alias error for %q, got %v", second, err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check(filepath.Join(alias, "file"), true)
+	check(real+"/./file", true)
+	upper := filepath.Join(real, "FILE")
+	if _, err := os.Stat(upper); err == nil {
+		check(upper, true)
+	}
+	check(source, false)
+	check(link, false)
+	check(filepath.Join(other, "file"), false)
+	assertContents(t, source, "file")
+	assertContents(t, existing, "existing")
+}
+
+func TestMissingSourceParentsAreNotAliases(t *testing.T) {
+	dir := t.TempDir()
+	input := plan.Plan{Items: []plan.Item{
+		{Source: filepath.Join(dir, "missing-one", "file")},
+		{Source: filepath.Join(dir, "missing-two", "file")},
+	}}
+	if _, err := Validate(input, Options{}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing source, got %v", err)
 	}
 }

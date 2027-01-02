@@ -52,6 +52,11 @@ func validate(ctx context.Context, input plan.Plan, opts Options, p pass) (Valid
 	if p == verify {
 		result.conflicts = map[*plan.Op]bool{}
 	}
+	type sourceEntry struct {
+		device, parent uint64
+		name           string
+	}
+	paths := make(map[sourceEntry]string, len(input.Items))
 	sources := map[string]bool{}
 	moved := map[string]bool{}
 	copied := map[string]bool{}
@@ -61,11 +66,20 @@ func validate(ctx context.Context, input plan.Plan, opts Options, p pass) (Valid
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		dir, err := dirs.lookup(filepath.Dir(item.Source))
+		parent := filepath.Dir(item.Source)
+		dir, err := dirs.lookup(parent)
 		if err != nil {
 			return result, fmt.Errorf("source %s: %w", item.Source, err)
 		}
 		sources[dir.key(filepath.Clean(item.Source))] = true
+		if dir.path == parent {
+			stat := dir.info.Sys().(*syscall.Stat_t)
+			entry := sourceEntry{uint64(stat.Dev), stat.Ino, dir.key(filepath.Base(item.Source))}
+			if previous, ok := paths[entry]; ok && previous != item.Source {
+				return result, fmt.Errorf("source paths %q and %q refer to the same directory entry; use a consistent location", previous, item.Source)
+			}
+			paths[entry] = item.Source
+		}
 	}
 	for itemIndex := range result.Plan.Items {
 		if err := ctx.Err(); err != nil {
